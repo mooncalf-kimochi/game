@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>별똥별 잡기 🌟 (Pointer Events Fix)</title>
+  <style>
+    :root{ --sky1:#0b0f1a; --sky2:#1a2136; --line:#ffffff22; }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{margin:0;background:radial-gradient(1200px 600px at 50% 10%, var(--sky2), var(--sky1) 70%); color:#fff; font-family:system-ui, -apple-system, Segoe UI, Roboto, Arial}
+    .wrap{max-width:900px;margin:0 auto;padding:16px}
+    header{display:flex;align-items:center;gap:10px;margin:8px 0 12px 0}
+    h1{font-size:20px;margin:0}
+    .muted{color:#c8d0ff99}
+    .panel{border:1px solid var(--line);border-radius:14px;background:#ffffff10;backdrop-filter: blur(4px);}
+    .hud{display:flex;justify-content:space-between;align-items:center;padding:10px 12px}
+    .pill{border:1px solid var(--line);border-radius:999px;padding:6px 10px;font-weight:700;background:#00000030}
+    .btn{padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:#00000030;color:#fff;cursor:pointer}
+    .btn:hover{background:#ffffff25}
+
+    .field{position:relative;height:540px;overflow:hidden;border-radius:0 0 14px 14px}
+    .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#0007;z-index:3}
+    .sheet{ text-align:center; padding:24px; border-radius:16px; background:#0d1020ee; border:1px solid var(--line); }
+    .sheet h2{ margin:0 0 8px 0 } .sheet .big{ font-size:36px; margin:8px 0 }
+
+    .wish{position:absolute;color:#fff;font-weight:900;text-shadow:0 1px 0 #000a, 0 0 6px #fff6;pointer-events:none;user-select:none;transform:translate(-50%,-30px);opacity:0;transition:transform .6s ease, opacity .6s ease;z-index:2}
+    .wish.show{transform:translate(-50%,-60px);opacity:1}
+
+    /* ★ Star: to bấm dễ hơn: hitbox lớn, pointer events thống nhất */
+    .star{
+      position:absolute; width:36px; height:36px; cursor:pointer; z-index:2;
+      background: radial-gradient(circle at 50% 50%, #ffd94e 0 38%, #ffe68a 39% 65%, transparent 66%);
+      filter: saturate(1.1) drop-shadow(0 0 6px #ffe68a88);
+      border-radius:6px;
+      touch-action: none;         /* chặn gesture làm mất pointerdown */
+      -webkit-tap-highlight-color: transparent;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>별똥별 잡기 🌟</h1>
+      <div class="muted">HTML/CSS/JS · Pointer Events 버전</div>
+    </header>
+    <section class="panel">
+      <div class="hud">
+        <div>
+          <span class="pill">점수 <b id="score">0</b></span>
+          <span class="pill">시간 <b id="time">20.0s</b></span>
+        </div>
+        <button class="btn" id="restart">다시 하기</button>
+      </div>
+      <div class="field" id="field">
+        <div class="overlay" id="overlay">
+          <div class="sheet">
+            <h2>떨어지는 별을 탭/클릭!</h2>
+            <p>20초 동안 별을 잡으면 +1점 ✨</p>
+            <p class="big">Make a wish! 🌠</p>
+            <button class="btn" id="startBtn">시작하기</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const field = document.getElementById('field');
+    const scoreEl = document.getElementById('score');
+    const timeEl  = document.getElementById('time');
+    const overlay = document.getElementById('overlay');
+    const startBtn = document.getElementById('startBtn');
+    const restartBtn = document.getElementById('restart');
+
+    let playing=false, score=0, timeLeft=20.0;
+    let spawnLoop=null, tickLoop=null;
+
+    const rnd = (min,max)=> Math.random()*(max-min)+min;
+
+    function updateHUD(){
+      scoreEl.textContent = score;
+      timeEl.textContent = timeLeft.toFixed(1)+'s';
+    }
+
+    function showWishAt(x,y){
+      const rect = field.getBoundingClientRect();
+      const w = document.createElement('div');
+      w.className = 'wish'; w.textContent = 'Make a wish!';
+      w.style.left = (x - rect.left) + 'px';
+      w.style.top  = (y - rect.top)  + 'px';
+      field.appendChild(w);
+      requestAnimationFrame(()=> w.classList.add('show'));
+      setTimeout(()=> w.remove(), 650);
+    }
+
+    function spawnStar(){
+      const star = document.createElement('div');
+      star.className = 'star';
+
+      const fw = field.clientWidth, fh = field.clientHeight;
+      const startX = rnd(10, fw-46);
+      star.style.left = startX + 'px';
+      star.style.top = '-40px';
+      field.appendChild(star);
+
+      // Rơi bằng JS (ổn định): cập nhật top ~60 FPS
+      const speed = rnd(120, 220); // px/sec
+      let y = -40;
+      let alive = true;
+
+      const handle = setInterval(()=>{
+        if(!alive){ clearInterval(handle); return; }
+        y += speed * 0.016;
+        star.style.top = y + 'px';
+        if(y > fh + 12){ alive=false; star.remove(); clearInterval(handle); }
+      }, 16);
+
+      // ONE handler cho mọi thiết bị
+      const onHit = (ev)=>{
+        if(!playing) return;
+        ev.preventDefault();
+        // toạ độ pointer
+        const x = ev.clientX ?? (ev.touches && ev.touches[0].clientX);
+        const y = ev.clientY ?? (ev.touches && ev.touches[0].clientY);
+        score++; updateHUD();
+        if(x!=null && y!=null) showWishAt(x,y);
+        alive=false; star.remove(); clearInterval(handle);
+      };
+      // dùng pointerdown để gom click/touch/pen
+      star.addEventListener('pointerdown', onHit, {passive:false});
+    }
+
+    function startGame(){
+      playing=true; score=0; timeLeft=20.0; updateHUD();
+      overlay.style.display='none';
+      [...field.querySelectorAll('.star,.wish')].forEach(n=>n.remove());
+
+      spawnLoop = setInterval(()=>{
+        spawnStar();
+        if(Math.random()<0.4) spawnStar();
+      }, 450);
+
+      tickLoop = setInterval(()=>{
+        timeLeft = Math.max(0, timeLeft - 0.1);
+        updateHUD();
+        if(timeLeft<=0) endGame();
+      }, 100);
+    }
+
+    function endGame(){
+      if(!playing) return;
+      playing=false;
+      clearInterval(spawnLoop);
+      clearInterval(tickLoop);
+
+      field.querySelectorAll('.star').forEach(s=>{
+        const n = s.cloneNode(true); s.replaceWith(n); // gỡ handler
+      });
+
+      overlay.innerHTML = `
+        <div class="sheet">
+          <h2>게임 종료!</h2>
+          <p class="big">점수: ${score}</p>
+          <button class="btn" id="againBtn">다시 하기</button>
+        </div>`;
+      overlay.style.display='flex';
+      overlay.querySelector('#againBtn').addEventListener('click', startGame);
+    }
+
+    startBtn.addEventListener('click', startGame);
+    restartBtn.addEventListener('click', ()=>{ if(!playing) startGame(); });
+
+    // Space bắt đầu / R restart
+    window.addEventListener('keydown', (e)=>{
+      if(e.code==='Space'){ e.preventDefault(); if(!playing) startGame(); }
+      if(e.key.toLowerCase()==='r'){ if(!playing) startGame(); }
+    });
+
+    // Ẩn tab → kết thúc (giữ công bằng)
+    document.addEventListener('visibilitychange', ()=>{ if(document.hidden && playing) endGame(); });
+  </script>
+</body>
+</html>
